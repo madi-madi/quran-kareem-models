@@ -65,6 +65,7 @@ jobs:
 
       - name: Test recitations (Alafasy, from everyayah.com)
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
           mkdir audio
           python - <<'PY' > audio/list.txt
           import json
