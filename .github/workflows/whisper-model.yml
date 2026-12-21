@@ -1,0 +1,117 @@
+name: Whisper model
+
+# Converts tarteel-ai/whisper-tiny-ar-quran to sherpa-onnx (int8), checks it on
+# real recitations, and (when started with "publish") publishes the files as a
+# release that the app downloads.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the files as release whisper-tiny-ar-quran-v1'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  HF_MODEL: tarteel-ai/whisper-tiny-ar-quran
+  PREFIX: whisper-tiny-ar-quran
+  RELEASE_TAG: whisper-tiny-ar-quran-v1
+  VAD_URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+  VAD_SHA256: 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
+  AUDIO_URL: https://everyayah.com/data/Alafasy_128kbps
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      - name: Download the fine-tuned model (Apache-2.0 required)
+        run: |
+          python - <<'PY'
+          import json, os
+          from huggingface_hub import HfApi, snapshot_download
+          info = HfApi().model_info(os.environ["HF_MODEL"])
+          license = (info.card_data or {}).get("license")
+          print("revision", info.sha, "license", license)
+          if license != "apache-2.0":
+              raise SystemExit(f"unexpected license: {license}")
+          snapshot_download(os.environ["HF_MODEL"], revision=info.sha, local_dir="hf")
+          json.dump({"repo": os.environ["HF_MODEL"], "revision": info.sha, "license": license},
+                    open("source.json", "w"))
+          PY
+
+      - name: Convert to openai-whisper format (checked by logits)
+        run: python scripts/hf_to_openai.py hf quran-tiny.pt
+
+      - name: Export to ONNX (fp32 + int8)
+        run: python scripts/export_whisper.py quran-tiny.pt "$PREFIX"
+
+      - name: VAD model
+        run: |
+          curl -sSLf -o silero_vad.onnx "$VAD_URL"
+          echo "$VAD_SHA256  silero_vad.onnx" | sha256sum -c
+
+      - name: Test recitations (Alafasy, from everyayah.com)
+        run: |
+          mkdir audio
+          python - <<'PY' > audio/list.txt
+          import json
+          for a in json.load(open("tests/expected_ayahs.json"))["ayahs"]:
+              print(f"{a['surah']:03d}{a['ayah']:03d}")
+          PY
+          while read id; do
+            curl -sSLf -o "audio/$id.mp3" "$AUDIO_URL/$id.mp3"
+            ffmpeg -loglevel error -i "audio/$id.mp3" -ar 16000 -ac 1 "audio/$id.wav"
+          done < audio/list.txt
+
+      - name: Check the int8 model on the recitations
+        run: python scripts/check_model.py "$PREFIX" audio
+
+      - name: Package
+        run: |
+          mkdir dist
+          cp "$PREFIX-encoder.int8.onnx" "$PREFIX-decoder.int8.onnx" "$PREFIX-tokens.txt" silero_vad.onnx check_report.txt dist/
+          python - <<'PY'
+          import hashlib, json, os
+          files = []
+          for name in sorted(os.listdir("dist")):
+              if name == "check_report.txt":
+                  continue
+              data = open(f"dist/{name}", "rb").read()
+              files.append({"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+          manifest = {
+              "version": os.environ["RELEASE_TAG"],
+              "source": json.load(open("source.json")),
+              "exporter": "k2-fsa/sherpa-onnx scripts/whisper/export-onnx.py @ 0dc98a4",
+              "vad": os.environ["VAD_URL"],
+              "files": files,
+          }
+          json.dump(manifest, open("dist/manifest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-model
+          path: dist
+
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" \
+            --title "Whisper tiny ar-quran (sherpa-onnx int8) v1" --notes-file RELEASE_NOTES.md

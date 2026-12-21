@@ -1,0 +1,8 @@
+hf/
+audio/
+dist/
+*.pt
+*.onnx
+source.json
+check_report.txt
+__pycache__/
