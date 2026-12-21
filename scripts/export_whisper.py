@@ -12,7 +12,9 @@ import os
 import sys
 from pathlib import Path
 
+import torch
 import whisper
+from whisper.model import disable_sdpa
 
 HERE = Path(__file__).resolve().parent
 
@@ -28,7 +30,12 @@ def main() -> None:
     # dimensions of whisper "tiny" (80 mel bins), so it is exported as "tiny".
     mod.load_model = lambda name: whisper.load_model(ckpt)
     sys.argv = ["export-onnx.py", "--model", "tiny"]
-    mod.main()
+    # Same as the exporter's own __main__ block: tracing fails with SDPA on.
+    # See https://github.com/k2-fsa/sherpa-onnx/issues/1764
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    with disable_sdpa():
+        mod.main()
     for suffix in [
         "encoder.onnx",
         "decoder.onnx",
