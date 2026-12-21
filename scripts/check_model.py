@@ -27,6 +27,9 @@ DAGGER_SPOKEN = re.compile("(?<!\u0649)\u0670")
 MIN_WORD_ACCURACY = 0.80  # whole test set
 
 
+MAX_TOKENS_PER_SECOND = 12
+
+
 def similarity(a: str, b: str) -> float:
     if a == b:
         return 1.0
@@ -76,6 +79,10 @@ def main() -> None:
         wav = audio_dir / f"{a['surah']:03d}{a['ayah']:03d}.wav"
         samples, rate = sf.read(wav, dtype="float32")
         stream = rec.create_stream()
+        # sherpa-onnx stops at 6 tokens per second of audio by default; vowelled
+        # Arabic needs more, or short ayahs lose their last word. The app sets
+        # the same value (app/lib/features/recitation/domain/whisper_engine.dart).
+        stream.set_option("max_tokens_per_second", str(MAX_TOKENS_PER_SECOND))
         stream.accept_waveform(rate, samples)
         t = time.time()
         rec.decode_stream(stream)
@@ -91,7 +98,9 @@ def main() -> None:
     accuracy = hit / total
     summary = f"word accuracy {hit}/{total} = {accuracy:.1%}"
     print(summary)
-    (Path.cwd() / "check_report.txt").write_text("\n".join(report + [summary]) + "\n", "utf-8")
+    (Path.cwd() / "check_report.txt").write_text(
+        "\n".join(report + [summary]) + "\n", "utf-8"
+    )
     if accuracy < MIN_WORD_ACCURACY:
         raise SystemExit(f"FAILED: {summary} < {MIN_WORD_ACCURACY:.0%}")
 
