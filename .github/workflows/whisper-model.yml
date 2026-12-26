@@ -1,6 +1,6 @@
 name: Whisper model
 
-# Converts tarteel-ai/whisper-tiny-ar-quran to sherpa-onnx (int8), checks it on
+# Converts tarteel-ai/whisper-{tiny,base}-ar-quran to sherpa-onnx (int8), checks it on
 # real recitations, and (when started with "publish") publishes the files as a
 # release that the app downloads.
 on:
@@ -9,17 +9,19 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish the files as release whisper-tiny-ar-quran-v1'
+        description: 'Publish the files of the chosen size as a release'
         type: boolean
         default: false
+      size:
+        description: 'Whisper size'
+        type: choice
+        options: [base, tiny]
+        default: base
 
 permissions:
   contents: write
 
 env:
-  HF_MODEL: tarteel-ai/whisper-tiny-ar-quran
-  PREFIX: whisper-tiny-ar-quran
-  RELEASE_TAG: whisper-tiny-ar-quran-v1
   VAD_URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
   VAD_SHA256: 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
   AUDIO_URL: https://everyayah.com/data/Alafasy_128kbps
@@ -27,6 +29,15 @@ env:
 jobs:
   model:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        size: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.size) || '["tiny", "base"]') }}
+    env:
+      SIZE: ${{ matrix.size }}
+      HF_MODEL: tarteel-ai/whisper-${{ matrix.size }}-ar-quran
+      PREFIX: whisper-${{ matrix.size }}-ar-quran
+      RELEASE_TAG: whisper-${{ matrix.size }}-ar-quran-v1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,10 +64,10 @@ jobs:
           PY
 
       - name: Convert to openai-whisper format (checked by logits)
-        run: python scripts/hf_to_openai.py hf quran-tiny.pt
+        run: python scripts/hf_to_openai.py hf quran.pt
 
       - name: Export to ONNX (fp32 + int8)
-        run: python scripts/export_whisper.py quran-tiny.pt "$PREFIX"
+        run: python scripts/export_whisper.py quran.pt "$PREFIX" "$SIZE"
 
       - name: VAD model
         run: |
@@ -106,7 +117,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: whisper-model
+          name: whisper-model-${{ matrix.size }}
           path: dist
 
       - name: Publish release
@@ -115,4 +126,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" \
-            --title "Whisper tiny ar-quran (sherpa-onnx int8) v1" --notes-file RELEASE_NOTES.md
+            --title "Whisper $SIZE ar-quran (sherpa-onnx int8) v1" --notes-file RELEASE_NOTES.md
