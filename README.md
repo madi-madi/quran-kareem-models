@@ -5,7 +5,17 @@ app for offline recitation practice (تسميع). Nothing here is used at build
 time; the app fetches the files of a release once, checks their SHA-256
 against `manifest.json`, and keeps them on the device.
 
+## Whisper base, Arabic Quran (sherpa-onnx, int8)
+
+Used by the app from v0.2.9. Release `whisper-base-ar-quran-v2`, about 82 MB,
+made like the tiny model below from
+[`tarteel-ai/whisper-base-ar-quran`](https://huggingface.co/tarteel-ai/whisper-base-ar-quran)
+(Apache-2.0), with the token embedding quantized and stored once
+(`scripts/shrink_embedding.py`; release `v1` stores it twice, 188 MB).
+
 ## Whisper tiny, Arabic Quran (sherpa-onnx, int8)
+
+Used by the app up to v0.2.8.
 
 | File | What |
 |---|---|

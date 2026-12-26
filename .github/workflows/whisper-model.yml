@@ -37,7 +37,7 @@ jobs:
       SIZE: ${{ matrix.size }}
       HF_MODEL: tarteel-ai/whisper-${{ matrix.size }}-ar-quran
       PREFIX: whisper-${{ matrix.size }}-ar-quran
-      RELEASE_TAG: whisper-${{ matrix.size }}-ar-quran-v1
+      RELEASE_TAG: whisper-${{ matrix.size }}-ar-quran-${{ matrix.size == 'tiny' && 'v1' || 'v2' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,6 +68,10 @@ jobs:
 
       - name: Export to ONNX (fp32 + int8)
         run: python scripts/export_whisper.py quran.pt "$PREFIX" "$SIZE"
+
+      - name: Drop the duplicate token embedding (not for tiny v1)
+        if: matrix.size != 'tiny'
+        run: python scripts/shrink_embedding.py "$PREFIX-decoder.int8.onnx"
 
       - name: VAD model
         run: |
@@ -126,4 +130,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" \
-            --title "Whisper $SIZE ar-quran (sherpa-onnx int8) v1" --notes-file RELEASE_NOTES.md
+            --title "Whisper $SIZE ar-quran (sherpa-onnx int8) ${RELEASE_TAG##*-}" --notes-file RELEASE_NOTES.md
