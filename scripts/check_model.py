@@ -2,7 +2,8 @@
 """Decodes real recitations with the exported model (int8, as shipped) and
 checks the words against the Quran text in tests/expected_ayahs.json.
 
-Usage: check_model.py MODEL_PREFIX AUDIO_DIR
+Usage: check_model.py MODEL_PREFIX AUDIO_DIR          Whisper
+       check_model.py --ctc MODEL TOKENS AUDIO_DIR   CTC (zipformer CTC in sherpa-onnx)
 AUDIO_DIR holds SSSAAA.wav files (16 kHz mono).
 
 A recognized word matches an expected word when their normalized forms are
@@ -63,15 +64,22 @@ def matched_words(expected: list[str], heard: list[str]) -> int:
 
 
 def main() -> None:
-    prefix, audio_dir = sys.argv[1], Path(sys.argv[2])
-    rec = sherpa_onnx.OfflineRecognizer.from_whisper(
-        encoder=f"{prefix}-encoder.int8.onnx",
-        decoder=f"{prefix}-decoder.int8.onnx",
-        tokens=f"{prefix}-tokens.txt",
-        language="ar",
-        task="transcribe",
-        num_threads=2,
-    )
+    ctc = sys.argv[1] == "--ctc"
+    audio_dir = Path(sys.argv[-1])
+    if ctc:
+        rec = sherpa_onnx.OfflineRecognizer.from_zipformer_ctc(
+            model=sys.argv[2], tokens=sys.argv[3], num_threads=2
+        )
+    else:
+        prefix = sys.argv[1]
+        rec = sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=f"{prefix}-encoder.int8.onnx",
+            decoder=f"{prefix}-decoder.int8.onnx",
+            tokens=f"{prefix}-tokens.txt",
+            language="ar",
+            task="transcribe",
+            num_threads=2,
+        )
     data = json.loads((ROOT / "tests" / "expected_ayahs.json").read_text("utf-8"))
     total = hit = 0
     report = []
@@ -82,12 +90,13 @@ def main() -> None:
         # sherpa-onnx stops at 6 tokens per second of audio by default; vowelled
         # Arabic needs more, or short ayahs lose their last word. The app sets
         # the same value (app/lib/features/recitation/domain/whisper_engine.dart).
-        stream.set_option("max_tokens_per_second", str(MAX_TOKENS_PER_SECOND))
+        if not ctc:
+            stream.set_option("max_tokens_per_second", str(MAX_TOKENS_PER_SECOND))
         stream.accept_waveform(rate, samples)
         t = time.time()
         rec.decode_stream(stream)
         took = time.time() - t
-        text = stream.result.text.strip()
+        text = stream.result.text.replace("\u2581", " ").strip()
         heard = normalize(text).split()
         ok = matched_words(a["words"], heard)
         total += len(a["words"])

@@ -1,0 +1,114 @@
+name: CTC model
+
+# Fetches Abdou/quran-asr-small (Conformer-CTC, int8, MIT) at a pinned
+# revision, checks it on real recitations, and publishes the unchanged files
+# as a release that the app downloads.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the files as a release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  HF_MODEL: Abdou/quran-asr-small
+  HF_REVISION: 89fa27a5f643fe6c565725f7869a7312337d9e3c
+  PREFIX: quran-asr-small
+  RELEASE_TAG: ctc-quran-asr-small-v1
+  VAD_URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+  VAD_SHA256: 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
+  AUDIO_URL: https://everyayah.com/data/Alafasy_128kbps
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install numpy==1.26.4 huggingface_hub==0.26.2 sherpa-onnx==2.0.4 soundfile==0.12.1
+
+      - name: Download the model (MIT required)
+        run: |
+          python - <<'PY'
+          import json, os, shutil
+          from huggingface_hub import HfApi, hf_hub_download
+          repo, rev = os.environ["HF_MODEL"], os.environ["HF_REVISION"]
+          info = HfApi().model_info(repo, revision=rev)
+          license = (info.card_data or {}).get("license")
+          print("revision", info.sha, "license", license)
+          if license != "mit" or info.sha != rev:
+              raise SystemExit(f"unexpected license or revision: {license} {info.sha}")
+          p = os.environ["PREFIX"]
+          for src, dst in {
+              "model.int8.onnx": f"{p}.int8.onnx",
+              "tokens.txt": f"{p}-tokens.txt",
+              "LICENSE": f"{p}-LICENSE.txt",
+          }.items():
+              shutil.copy(hf_hub_download(repo, src, revision=rev), dst)
+          json.dump({"repo": repo, "revision": rev, "license": license}, open("source.json", "w"))
+          PY
+
+      - name: VAD model
+        run: |
+          curl -sSLf -o silero_vad.onnx "$VAD_URL"
+          echo "$VAD_SHA256  silero_vad.onnx" | sha256sum -c
+
+      - name: Test recitations (Alafasy, from everyayah.com)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir audio
+          python - <<'PY' > audio/list.txt
+          import json
+          for a in json.load(open("tests/expected_ayahs.json"))["ayahs"]:
+              print(f"{a['surah']:03d}{a['ayah']:03d}")
+          PY
+          while read id; do
+            curl -sSLf -o "audio/$id.mp3" "$AUDIO_URL/$id.mp3"
+            ffmpeg -nostdin -loglevel error -i "audio/$id.mp3" -ar 16000 -ac 1 "audio/$id.wav"
+          done < audio/list.txt
+
+      - name: Check the model on the recitations
+        run: python scripts/check_model.py --ctc "$PREFIX.int8.onnx" "$PREFIX-tokens.txt" audio
+
+      - name: Package
+        run: |
+          mkdir dist
+          cp "$PREFIX.int8.onnx" "$PREFIX-tokens.txt" "$PREFIX-LICENSE.txt" silero_vad.onnx check_report.txt dist/
+          python - <<'PY'
+          import hashlib, json, os
+          files = []
+          for name in sorted(os.listdir("dist")):
+              if name == "check_report.txt":
+                  continue
+              data = open(f"dist/{name}", "rb").read()
+              files.append({"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+          manifest = {
+              "version": os.environ["RELEASE_TAG"],
+              "source": json.load(open("source.json")),
+              "changes": "none: the int8 file as published by its author",
+              "vad": os.environ["VAD_URL"],
+              "files": files,
+          }
+          json.dump(manifest, open("dist/manifest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ctc-model
+          path: dist
+
+      - name: Publish release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" \
+            --title "Quran ASR small, CTC (int8) v1" --notes-file RELEASE_NOTES_CTC.md

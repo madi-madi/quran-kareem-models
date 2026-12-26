@@ -5,6 +5,17 @@ app for offline recitation practice (تسميع). Nothing here is used at build
 time; the app fetches the files of a release once, checks their SHA-256
 against `manifest.json`, and keeps them on the device.
 
+## Quran ASR small, CTC (sherpa-onnx, int8)
+
+Release `ctc-quran-asr-small-v1`, about 37 MB. The model is
+[`Abdou/quran-asr-small`](https://huggingface.co/Abdou/quran-asr-small) by
+Abdeladim Fadheli (MIT), a Conformer-CTC of 33M parameters trained on Quran
+recitation by professionals and ordinary people. It reads the sound in one
+pass instead of writing token by token as Whisper does, which makes it much
+faster on phones. Its int8 file is published here **unchanged**, at a pinned
+revision, after `.github/workflows/ctc-model.yml` checks its license and
+decodes the same 22 ayahs as below.
+
 ## Whisper base, Arabic Quran (sherpa-onnx, int8)
 
 Used by the app from v0.2.9. Release `whisper-base-ar-quran-v2`, about 82 MB,
@@ -50,6 +61,8 @@ create the release.
 
 - Model weights: Tarteel AI, `tarteel-ai/whisper-tiny-ar-quran`, Apache License 2.0
   (fine-tuned from OpenAI Whisper tiny, MIT).
+- Quran ASR small: Abdeladim Fadheli, `Abdou/quran-asr-small`, MIT
+  (training data: EveryAyah; `tarteel-ai/tlog`, CC-BY-4.0; Iqra'Eval).
 - Export script: k2-fsa/sherpa-onnx, Apache License 2.0.
 - Silero VAD: snakers4/silero-vad, MIT, as distributed by sherpa-onnx.
 - `scripts/arabic_normalizer.py`: from the app repository.
